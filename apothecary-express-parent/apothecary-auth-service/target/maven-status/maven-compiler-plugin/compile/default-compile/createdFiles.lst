@@ -3,6 +3,7 @@ com\apothecary\auth\config\OpenApiConfig.class
 com\apothecary\auth\entity\Role.class
 com\apothecary\auth\entity\User$UserBuilder.class
 com\apothecary\auth\security\SecurityConfig.class
+com\apothecary\auth\config\AdminSeeder.class
 com\apothecary\auth\entity\User.class
 com\apothecary\auth\dto\AuthResponse$AuthResponseBuilder.class
 com\apothecary\auth\repository\UserRepository.class
@@ -16,5 +17,6 @@ com\apothecary\auth\security\JwtUtil.class
 com\apothecary\auth\exception\GlobalExceptionHandler.class
 com\apothecary\auth\controller\AuthController.class
 com\apothecary\auth\dto\RegisterRequest.class
+com\apothecary\auth\security\JwtAuthenticationFilter.class
 com\apothecary\auth\dto\LoginRequest.class
 com\apothecary\auth\dto\AuthResponse.class
