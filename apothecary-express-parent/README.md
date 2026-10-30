@@ -175,6 +175,8 @@ apothecary-express-parent/
 | `POST` | `/api/orders` | Protected |
 | `GET` | `/api/orders/{id}` | Protected, ownership verified |
 | `GET` | `/api/orders/my` | Protected |
+| `GET` | `/api/orders` | Admin |
+| `POST` | `/api/orders/{id}/cancel` | Protected, ownership verified (restores stock) |
 | `PATCH` | `/api/orders/{id}/status` | Admin |
 
 ---
@@ -182,10 +184,22 @@ apothecary-express-parent/
 ## 🔐 Authentication Flow (JWT)
 
 1. User logs in via Gateway → Auth Service.
-2. Auth Service verifies the password using **BCrypt** and issues a signed JWT.
+2. Auth Service verifies the password using **BCrypt** and issues a signed JWT (HS256, 24h expiry) with `userId`, `role`, `email` and `sub` claims.
 3. Client includes the JWT in the `Authorization: Bearer <token>` header on subsequent requests.
-4. Gateway's `AuthenticationFilter` validates the token's signature and expiration.
-5. Gateway extracts the `userId` and `role` claims and forwards them as headers (`X-User-Id`, `X-User-Role`) to downstream services.
+4. Gateway's `AuthenticationFilter` validates the token's signature and expiration. Missing, malformed, tampered or expired tokens return `401 Unauthorized`.
+5. Gateway extracts the `userId` and `role` claims and forwards them as headers (`X-User-Id`, `X-User-Role`, `X-User-Email`) to downstream services. Client-supplied values for these headers are overwritten.
+6. Admin-only endpoints (`POST/PUT/PATCH /api/medicines/**`, `PATCH /api/orders/**`, `GET /api/orders`) return `403 Forbidden` for non-admin tokens.
+7. Auth Service also validates JWTs itself, so `/api/users/me` stays protected even if called directly.
+
+### Seeded admin account
+
+The Auth Service creates an admin on startup if it does not exist:
+
+| Email | Password |
+|---|---|
+| `admin@apothecary.com` | `Admin@12345` |
+
+Override with `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` environment variables. Public registration always creates `USER` accounts.
 
 ---
 
@@ -194,6 +208,19 @@ apothecary-express-parent/
 1. Eureka Server starts on port `8761`.
 2. Microservices (Auth, Medicine, Order, Gateway) register themselves via `@EnableDiscoveryClient`.
 3. Gateway dynamically routes requests based on registered service IDs (e.g., `lb://AUTH-SERVICE`).
+
+### Health & Info (Actuator)
+
+Every service exposes Actuator `health` and `info` on its own port:
+
+| Service | Health | Info |
+|---|---|---|
+| Auth | http://localhost:8081/actuator/health | http://localhost:8081/actuator/info |
+| Medicine | http://localhost:8082/actuator/health | http://localhost:8082/actuator/info |
+| Order | http://localhost:8083/actuator/health | http://localhost:8083/actuator/info |
+| Gateway | http://localhost:8080/actuator/health | http://localhost:8080/actuator/info |
+
+`/actuator/health` returns `{"status":"UP"}` (includes the database check), and `/actuator/info` returns the service name and description. None of these paths require a JWT.
 
 ---
 
@@ -218,6 +245,7 @@ apothecary-express-parent/
    ```
 5. If the affected row count is `0`, an `InsufficientStockException` is thrown.
 6. **Compensation strategy**: If a later item in the order fails, a catch block in the Order Service iteratively calls `restoreStock` via Feign to revert any stock already reserved for that order.
+7. Cancelling a `CONFIRMED` or `PROCESSING` order also restores its reserved stock; cancelling a `SHIPPED`/`DELIVERED` order is rejected with `409 Conflict`.
 
 ---
 
@@ -261,6 +289,19 @@ npm run dev
 
 > ⚠️ Start services in this order — Eureka first, then the core services, then the Gateway — so registration completes before routing begins.
 
+### Configuration overrides
+
+Every service reads configuration from `application.yml` with environment-variable overrides, so no code changes are needed between machines:
+
+| Variable | Used by | Default |
+|---|---|---|
+| `DATABASE_URL` / `DATABASE_USERNAME` / `DATABASE_PASSWORD` | Auth, Medicine, Order | `jdbc:postgresql://localhost:5432/<service>_db`, `postgres`, local dev password |
+| `JWT_SECRET` | Auth Service, API Gateway | shared HS256 secret |
+| `ADMIN_NAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Auth Service (startup seed) | `Apothecary Admin` / `admin@apothecary.com` / `Admin@12345` |
+| `EUREKA_CLIENT_SERVICEURL_DEFAULTZONE` | all services | `http://localhost:8761/eureka/` |
+
+Hibernate uses `ddl-auto: update`, so all three databases (`auth_db`, `medicine_db`, `order_db`) are created/updated automatically on startup and data persists across restarts.
+
 ---
 
 ## 📘 API Documentation (Swagger)
@@ -270,6 +311,22 @@ npm run dev
 | Auth | `http://localhost:8081/swagger-ui/index.html` |
 | Medicine | `http://localhost:8082/swagger-ui/index.html` |
 | Order | `http://localhost:8083/swagger-ui/index.html` |
+
+### 🧪 Postman collection
+
+Import both files from `postman/`:
+
+- `postman/Apothecary-Express.postman_collection.json`
+- `postman/Apothecary-Express-Local.postman_environment.json`
+
+Run the folders in order with the Collection Runner (or `newman`). The collection logs in as admin and as a fresh user, stores tokens automatically, and asserts both positive and negative cases:
+
+```bash
+npx newman run postman/Apothecary-Express.postman_collection.json \
+  -e postman/Apothecary-Express-Local.postman_environment.json
+```
+
+Coverage: registration/login/JWT claims, missing and tampered tokens, admin vs user authorization, medicine CRUD and validation, order placement with stock reservation, ownership checks, cancellation with stock restoration, invalid state transitions, insufficient stock, unknown medicine, Eureka registration, Actuator health/info of all four services, header-spoofing resistance, and direct-service access rejection.
 
 ---
 
@@ -310,6 +367,7 @@ The backend services implement **centralized exception handling** for consistent
 - Forbidden admin operations
 - Invalid or expired JWT tokens
 - Internal service communication failures
+- Unknown paths (`404`) and unsupported HTTP methods (`405`)
 
 Each error returns an appropriate HTTP status code along with a meaningful error message.
 
@@ -317,13 +375,22 @@ Each error returns an appropriate HTTP status code along with a meaningful error
 
 ## ✅ Testing
 
-- Unit tests written using **Mockito**.
-- Integration test `ConcurrentStockReservationTest` verifies that **negative inventory cannot occur**, even with 20 parallel threads competing for 10 items.
-- All tests passing.
+`mvn clean package` runs **39 tests, all passing**:
+
+| Module | Tests | Coverage |
+|---|---|---|
+| Auth Service | 14 | registration/login, duplicate email, invalid credentials, JWT claims, expiry, tampering, wrong-secret rejection, auth filter |
+| Medicine Service | 7 | CRUD, validation, stock reservation, insufficient stock |
+| Medicine Service (integration) | 1 | 20 parallel threads reserving 10 units — stock never goes negative |
+| Order Service | 9 | totals, compensation, ownership, admin access, cancellation with stock restore, invalid state |
+| API Gateway | 9 | public routes, 401 for missing/malformed/tampered tokens, 403 for non-admin, identity header injection and anti-spoofing |
+
+An end-to-end Postman/Newman run adds **61 assertions across 38 requests** against the running stack.
 
 ---
 
 ## 🚧 Known Limitations
 
 - The compensation strategy uses **sequential REST calls** rather than a two-phase commit or an event-driven approach (e.g., Kafka). This is suitable for a synchronous academic demonstration but not for highly distributed, eventually-consistent systems.
-- Secrets are currently **hardcoded** in `application.yml` for local testing convenience — not suitable for production without externalizing them (e.g., via environment variables or a secrets manager).
+- Internal services trust the `X-User-*` headers injected by the Gateway. They are intended to be reachable only through the Gateway (direct calls without those headers are rejected with `400`), but they do not perform JWT validation themselves apart from the Auth Service.
+- Default database/JWT/admin values in `application.yml` are for local demonstration only. Override them with environment variables (see [Configuration overrides](#configuration-overrides)) before using any shared environment.

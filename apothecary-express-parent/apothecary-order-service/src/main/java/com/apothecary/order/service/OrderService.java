@@ -6,6 +6,7 @@ import com.apothecary.order.entity.Order;
 import com.apothecary.order.entity.OrderItem;
 import com.apothecary.order.entity.OrderStatus;
 import com.apothecary.order.exception.OrderNotFoundException;
+import com.apothecary.order.exception.OrderStateException;
 import com.apothecary.order.exception.UnauthorizedOrderAccessException;
 import com.apothecary.order.repository.OrderRepository;
 import feign.FeignException;
@@ -101,15 +102,61 @@ public class OrderService {
                 .collect(Collectors.toList());
     }
 
+    public List<OrderResponse> getAllOrders() {
+        return orderRepository.findAllByOrderByCreatedAtDesc().stream()
+                .map(this::mapToResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public OrderResponse cancelOrder(Long orderId, Long authenticatedUserId, String role) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new OrderNotFoundException("Order not found with ID: " + orderId));
+
+        if (!"ADMIN".equals(role) && !order.getUserId().equals(authenticatedUserId)) {
+            throw new UnauthorizedOrderAccessException("You are not authorized to cancel this order.");
+        }
+
+        if (order.getOrderStatus() == OrderStatus.CANCELLED) {
+            throw new OrderStateException("Order is already cancelled.");
+        }
+
+        if (order.getOrderStatus() == OrderStatus.SHIPPED || order.getOrderStatus() == OrderStatus.DELIVERED) {
+            throw new OrderStateException("Order cannot be cancelled once it has been shipped.");
+        }
+
+        restoreReservedStock(order);
+        order.setOrderStatus(OrderStatus.CANCELLED);
+        Order savedOrder = orderRepository.save(order);
+        log.info("Order {} cancelled and stock restored", orderId);
+
+        return mapToResponse(savedOrder);
+    }
+
     @Transactional
     public OrderResponse updateOrderStatus(Long orderId, OrderStatus status) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new OrderNotFoundException("Order not found with ID: " + orderId));
 
+        if (status == OrderStatus.CANCELLED && order.getOrderStatus() != OrderStatus.CANCELLED) {
+            restoreReservedStock(order);
+        }
+
         order.setOrderStatus(status);
         Order savedOrder = orderRepository.save(order);
         
         return mapToResponse(savedOrder);
+    }
+
+    private void restoreReservedStock(Order order) {
+        for (OrderItem item : order.getOrderItems()) {
+            try {
+                medicineClient.restoreStock(item.getMedicineId(), item.getQuantity());
+            } catch (Exception ex) {
+                log.error("Failed to restore stock for medicine ID: {} while cancelling order {}",
+                        item.getMedicineId(), order.getOrderId(), ex);
+            }
+        }
     }
 
     private OrderResponse mapToResponse(Order order) {

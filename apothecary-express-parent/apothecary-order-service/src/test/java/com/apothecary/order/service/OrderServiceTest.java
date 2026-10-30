@@ -5,7 +5,9 @@ import com.apothecary.order.dto.OrderItemRequest;
 import com.apothecary.order.dto.OrderRequest;
 import com.apothecary.order.dto.OrderResponse;
 import com.apothecary.order.entity.Order;
+import com.apothecary.order.entity.OrderItem;
 import com.apothecary.order.entity.OrderStatus;
+import com.apothecary.order.exception.OrderStateException;
 import com.apothecary.order.exception.UnauthorizedOrderAccessException;
 import com.apothecary.order.repository.OrderRepository;
 import feign.FeignException;
@@ -115,5 +117,55 @@ public class OrderServiceTest {
 
         assertNotNull(response);
         assertEquals(100L, response.getOrderId());
+    }
+
+    @Test
+    void testCancelOrderRestoresStock() {
+        savedOrder.addOrderItem(OrderItem.builder()
+                .orderItemId(1L)
+                .medicineId(1L)
+                .medicineName("Paracetamol")
+                .unitPrice(new BigDecimal("50.00"))
+                .quantity(2)
+                .subtotal(new BigDecimal("100.00"))
+                .build());
+
+        when(orderRepository.findById(100L)).thenReturn(Optional.of(savedOrder));
+        when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        OrderResponse response = orderService.cancelOrder(100L, 1L, "USER");
+
+        assertEquals(OrderStatus.CANCELLED, response.getOrderStatus());
+        verify(medicineClient, times(1)).restoreStock(1L, 2);
+    }
+
+    @Test
+    void testCancelOrderRejectsOtherUser() {
+        when(orderRepository.findById(100L)).thenReturn(Optional.of(savedOrder));
+
+        assertThrows(UnauthorizedOrderAccessException.class,
+                () -> orderService.cancelOrder(100L, 2L, "USER"));
+        verify(medicineClient, never()).restoreStock(anyLong(), anyInt());
+        verify(orderRepository, never()).save(any(Order.class));
+    }
+
+    @Test
+    void testCancelShippedOrderRejected() {
+        savedOrder.setOrderStatus(OrderStatus.SHIPPED);
+        when(orderRepository.findById(100L)).thenReturn(Optional.of(savedOrder));
+
+        assertThrows(OrderStateException.class,
+                () -> orderService.cancelOrder(100L, 1L, "USER"));
+        verify(orderRepository, never()).save(any(Order.class));
+    }
+
+    @Test
+    void testAdminCanListAllOrders() {
+        when(orderRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(savedOrder));
+
+        List<OrderResponse> orders = orderService.getAllOrders();
+
+        assertEquals(1, orders.size());
+        assertEquals(100L, orders.get(0).getOrderId());
     }
 }
