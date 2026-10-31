@@ -23,6 +23,8 @@ spring:
           uri: lb://AUTH-SERVICE
           predicates:
             - Path=/api/auth/**, /api/users/**
+          filters:
+            - AuthenticationFilter
             
         - id: medicine-service
           uri: lb://MEDICINE-SERVICE
@@ -44,6 +46,20 @@ eureka:
       defaultZone: http://localhost:8761/eureka/
   instance:
     prefer-ip-address: true
+
+management:
+  info:
+    env:
+      enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+info:
+  app:
+    name: api-gateway
+    description: API Gateway for Apothecary Express
 
 app:
   jwt:

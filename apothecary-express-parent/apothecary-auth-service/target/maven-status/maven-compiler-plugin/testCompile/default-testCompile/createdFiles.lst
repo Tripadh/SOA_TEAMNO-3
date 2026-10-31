@@ -1,1 +1,3 @@
+com\apothecary\auth\security\JwtAuthenticationFilterTest.class
 com\apothecary\auth\service\AuthServiceTest.class
+com\apothecary\auth\security\JwtUtilTest.class
