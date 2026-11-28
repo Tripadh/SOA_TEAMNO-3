@@ -9,6 +9,7 @@ import com.apothecary.medicine.exception.MedicineNotFoundException;
 import com.apothecary.medicine.repository.MedicineRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -31,6 +32,7 @@ public class MedicineService {
         return mapToResponse(medicine);
     }
 
+    @Transactional
     public MedicineResponse createMedicine(MedicineRequest request) {
         Medicine medicine = Medicine.builder()
                 .name(request.getName())
@@ -44,6 +46,7 @@ public class MedicineService {
         return mapToResponse(savedMedicine);
     }
 
+    @Transactional
     public MedicineResponse updateMedicine(Long id, MedicineRequest request) {
         Medicine medicine = medicineRepository.findById(id)
                 .orElseThrow(() -> new MedicineNotFoundException("Medicine not found with ID: " + id));
@@ -58,6 +61,7 @@ public class MedicineService {
         return mapToResponse(updatedMedicine);
     }
 
+    @Transactional
     public MedicineResponse updateStock(Long id, StockUpdateRequest request) {
         if (!medicineRepository.existsById(id)) {
             throw new MedicineNotFoundException("Medicine not found with ID: " + id);
@@ -68,7 +72,11 @@ public class MedicineService {
         return getMedicineById(id);
     }
 
+    @Transactional
     public void reserveStock(Long id, Integer quantity) {
+        if (quantity == null || quantity <= 0) {
+            throw new IllegalArgumentException("Reservation quantity must be greater than zero");
+        }
         if (!medicineRepository.existsById(id)) {
             throw new MedicineNotFoundException("Medicine not found with ID: " + id);
         }
@@ -80,7 +88,11 @@ public class MedicineService {
         }
     }
 
+    @Transactional
     public void restoreStock(Long id, Integer quantity) {
+        if (quantity == null || quantity <= 0) {
+            throw new IllegalArgumentException("Restoration quantity must be greater than zero");
+        }
         if (!medicineRepository.existsById(id)) {
             throw new MedicineNotFoundException("Medicine not found with ID: " + id);
         }

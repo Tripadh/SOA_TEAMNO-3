@@ -81,7 +81,7 @@ graph TD
     Client[React Frontend] -->|HTTP / REST| API[API Gateway :8080]
     API -->|Route: /api/auth/**| Auth[Auth Service :8081]
     API -->|Route: /api/medicines/**| Med[Medicine Service :8082]
-    API -->|Route: /api/orders/**| Ord[Order Service :8083]
+    API -->|Route: /api/orders/**, /api/payments/**, /api/deliveries/**| Ord[Order Service :8083]
 
     Ord -->|OpenFeign| Med
 
@@ -142,7 +142,7 @@ apothecary-express-parent/
 |---|---|
 | Auth DB | `users` |
 | Medicine DB | `medicines` |
-| Order DB | `orders`, `order_items` |
+| Order DB | `orders`, `order_items`, `payments`, `deliveries`, `delivery_tracking_events` |
 
 ---
 
@@ -178,6 +178,27 @@ apothecary-express-parent/
 | `GET` | `/api/orders` | Admin |
 | `POST` | `/api/orders/{id}/cancel` | Protected, ownership verified (restores stock) |
 | `PATCH` | `/api/orders/{id}/status` | Admin |
+
+### Payment Endpoints (Order Service)
+
+| Method | Endpoint | Access |
+|---|---|---|
+| `POST` | `/api/payments/initiate` | Protected, ownership verified |
+| `POST` | `/api/payments/verify` | Protected, ownership verified (HMAC-SHA256 signature verification) |
+| `POST` | `/api/payments/{orderId}/fail` | Protected, ownership verified (restores stock) |
+| `POST` | `/api/payments/{orderId}/cancel` | Protected, ownership verified (restores stock) |
+| `GET` | `/api/payments/order/{orderId}` | Protected, ownership verified |
+| `POST` | `/api/payments/webhook` | Public (Razorpay `X-Razorpay-Signature` verified) |
+
+### Delivery Endpoints (Order Service)
+
+| Method | Endpoint | Access |
+|---|---|---|
+| `POST` | `/api/deliveries` | Admin (requires `PaymentStatus.SUCCESS`) |
+| `PATCH` | `/api/deliveries/order/{orderId}/status` | Admin (valid transition enforcement + tracking history) |
+| `GET` | `/api/deliveries/order/{orderId}` | Protected, ownership verified |
+| `GET` | `/api/deliveries/order/{orderId}/history` | Protected, ownership verified |
+| `GET` | `/api/deliveries` | Admin |
 
 ---
 
@@ -299,6 +320,7 @@ Every service reads configuration from `application.yml` with environment-variab
 | `JWT_SECRET` | Auth Service, API Gateway | shared HS256 secret |
 | `ADMIN_NAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Auth Service (startup seed) | `Apothecary Admin` / `admin@apothecary.com` / `Admin@12345` |
 | `EUREKA_CLIENT_SERVICEURL_DEFAULTZONE` | all services | `http://localhost:8761/eureka/` |
+| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET` | Order Service | empty (required for live Razorpay sandbox calls) |
 
 Hibernate uses `ddl-auto: update`, so all three databases (`auth_db`, `medicine_db`, `order_db`) are created/updated automatically on startup and data persists across restarts.
 
@@ -375,15 +397,14 @@ Each error returns an appropriate HTTP status code along with a meaningful error
 
 ## ✅ Testing
 
-`mvn clean package` runs **39 tests, all passing**:
+`mvn clean package` runs **81 tests across all modules, all passing**:
 
 | Module | Tests | Coverage |
 |---|---|---|
-| Auth Service | 14 | registration/login, duplicate email, invalid credentials, JWT claims, expiry, tampering, wrong-secret rejection, auth filter |
-| Medicine Service | 7 | CRUD, validation, stock reservation, insufficient stock |
-| Medicine Service (integration) | 1 | 20 parallel threads reserving 10 units — stock never goes negative |
-| Order Service | 9 | totals, compensation, ownership, admin access, cancellation with stock restore, invalid state |
-| API Gateway | 9 | public routes, 401 for missing/malformed/tampered tokens, 403 for non-admin, identity header injection and anti-spoofing |
+| Auth Service | 16 | registration/login, BCrypt hashing, duplicate email, invalid credentials, JWT claims/expiry/tampering, MockMvc integration |
+| Medicine Service | 13 | CRUD, validation, stock reservation/restoration, non-positive quantity rejection, concurrent stock reservation (20 threads) |
+| Order Service | 37 | totals, multi-item compensation, ownership, payment initiation/HMAC verification/webhooks/idempotency, delivery lifecycle & timestamped tracking history, Feign 503 resilience, end-to-end MockMvc integration |
+| API Gateway | 15 | public routes, 401 for missing/malformed/tampered/expired/incomplete tokens, 403 for non-admin, header anti-spoofing, live Gateway HTTP routing integration |
 
 An end-to-end Postman/Newman run adds **61 assertions across 38 requests** against the running stack.
 

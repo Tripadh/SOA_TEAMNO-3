@@ -2,6 +2,7 @@ package com.apothecary.gateway.filter;
 
 import com.apothecary.gateway.util.JwtUtil;
 import io.jsonwebtoken.Claims;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cloud.gateway.filter.GatewayFilter;
 import org.springframework.cloud.gateway.filter.factory.AbstractGatewayFilterFactory;
@@ -15,9 +16,9 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 
 @Component
+@Slf4j
 public class AuthenticationFilter extends AbstractGatewayFilterFactory<AuthenticationFilter.Config> {
 
     @Autowired
@@ -35,7 +36,14 @@ public class AuthenticationFilter extends AbstractGatewayFilterFactory<Authentic
             
             // Public endpoints that don't require authentication
             if (isPublicEndpoint(path, exchange.getRequest().getMethod().name())) {
-                return chain.filter(exchange);
+                ServerHttpRequest strippedRequest = exchange.getRequest().mutate()
+                        .headers(headers -> {
+                            headers.remove("X-User-Id");
+                            headers.remove("X-User-Role");
+                            headers.remove("X-User-Email");
+                        })
+                        .build();
+                return chain.filter(exchange.mutate().request(strippedRequest).build());
             }
 
             if (!exchange.getRequest().getHeaders().containsKey(HttpHeaders.AUTHORIZATION)) {
@@ -55,7 +63,11 @@ public class AuthenticationFilter extends AbstractGatewayFilterFactory<Authentic
                 
                 // Extract role and userId from claims and add them as headers for downstream services
                 String role = claims.get("role", String.class);
-                Long userId = claims.get("userId", Long.class);
+                Number userIdClaim = claims.get("userId", Number.class);
+                if (role == null || role.isBlank() || userIdClaim == null) {
+                    return onError(exchange, "Token missing required identity claims", HttpStatus.UNAUTHORIZED);
+                }
+                Long userId = userIdClaim.longValue();
 
                 // Admin specific endpoints protection
                 if (isAdminOnlyEndpoint(path, exchange.getRequest().getMethod().name()) && !"ADMIN".equals(role)) {
@@ -71,13 +83,16 @@ public class AuthenticationFilter extends AbstractGatewayFilterFactory<Authentic
                 return chain.filter(exchange.mutate().request(request).build());
 
             } catch (Exception e) {
+                log.warn("JWT validation failed for path {}: {}", path, e.getMessage());
                 return onError(exchange, "Unauthorized access to application", HttpStatus.UNAUTHORIZED);
             }
         });
     }
     
     private boolean isPublicEndpoint(String path, String method) {
+        if ("OPTIONS".equalsIgnoreCase(method)) return true;
         if (path.startsWith("/api/auth/")) return true;
+        if ("/api/payments/webhook".equals(path) && "POST".equalsIgnoreCase(method)) return true;
         if (path.startsWith("/v3/api-docs") || path.startsWith("/swagger-ui")) return true;
         // Medicines GET APIs are public
         if (path.startsWith("/api/medicines") && "GET".equalsIgnoreCase(method)) return true;
@@ -89,6 +104,15 @@ public class AuthenticationFilter extends AbstractGatewayFilterFactory<Authentic
             return true;
         }
         if (path.startsWith("/api/orders") && "PATCH".equalsIgnoreCase(method)) {
+            return true;
+        }
+        if (("/api/orders".equals(path) || "/api/orders/".equals(path)) && "GET".equalsIgnoreCase(method)) {
+            return true;
+        }
+        if (path.startsWith("/api/deliveries") && ("POST".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method))) {
+            return true;
+        }
+        if (("/api/deliveries".equals(path) || "/api/deliveries/".equals(path)) && "GET".equalsIgnoreCase(method)) {
             return true;
         }
         return false;

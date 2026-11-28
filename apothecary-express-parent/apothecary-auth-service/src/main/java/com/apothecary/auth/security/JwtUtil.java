@@ -67,6 +67,7 @@ public class JwtUtil {
         return extractClaim(token, Claims::getExpiration);
     }
 
+    
     private Claims extractAllClaims(String token) {
         return Jwts.parserBuilder()
                 .setSigningKey(getSignInKey())

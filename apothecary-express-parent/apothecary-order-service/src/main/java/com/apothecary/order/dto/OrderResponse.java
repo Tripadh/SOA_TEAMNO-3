@@ -1,6 +1,8 @@
 package com.apothecary.order.dto;
 
+import com.apothecary.order.entity.DeliveryStatus;
 import com.apothecary.order.entity.OrderStatus;
+import com.apothecary.order.entity.PaymentStatus;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -19,6 +21,11 @@ public class OrderResponse {
     private Long userId;
     private BigDecimal totalAmount;
     private OrderStatus orderStatus;
+    private PaymentStatus paymentStatus;
+    private DeliveryStatus deliveryStatus;
+    private String recipientName;
+    private String recipientPhone;
+    private String shippingAddress;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private List<OrderItemResponse> items;

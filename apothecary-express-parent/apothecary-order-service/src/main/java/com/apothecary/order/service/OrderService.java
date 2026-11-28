@@ -2,14 +2,16 @@ package com.apothecary.order.service;
 
 import com.apothecary.order.client.MedicineClient;
 import com.apothecary.order.dto.*;
+import com.apothecary.order.entity.DeliveryStatus;
 import com.apothecary.order.entity.Order;
 import com.apothecary.order.entity.OrderItem;
 import com.apothecary.order.entity.OrderStatus;
+import com.apothecary.order.entity.PaymentStatus;
 import com.apothecary.order.exception.OrderNotFoundException;
 import com.apothecary.order.exception.OrderStateException;
 import com.apothecary.order.exception.UnauthorizedOrderAccessException;
+import com.apothecary.order.repository.DeliveryRepository;
 import com.apothecary.order.repository.OrderRepository;
-import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -26,6 +28,7 @@ import java.util.stream.Collectors;
 public class OrderService {
 
     private final OrderRepository orderRepository;
+    private final DeliveryRepository deliveryRepository;
     private final MedicineClient medicineClient;
 
     @Transactional
@@ -34,7 +37,11 @@ public class OrderService {
 
         Order order = Order.builder()
                 .userId(userId)
-                .orderStatus(OrderStatus.CONFIRMED)
+                .orderStatus(OrderStatus.PAYMENT_PENDING)
+                .paymentStatus(PaymentStatus.CREATED)
+                .recipientName(request.getRecipientName())
+                .recipientPhone(request.getRecipientPhone())
+                .shippingAddress(request.getShippingAddress())
                 .totalAmount(BigDecimal.ZERO)
                 .build();
 
@@ -65,24 +72,24 @@ public class OrderService {
 
                 order.addOrderItem(orderItem);
             }
-        } catch (FeignException e) {
-            log.error("Error during order creation, reverting successfully reserved items", e);
-            // Compensation strategy: restore successfully reserved items
+
+            order.setTotalAmount(totalAmount);
+            Order savedOrder = orderRepository.save(order);
+            log.info("Order successfully created with ID: {}", savedOrder.getOrderId());
+            return mapToResponse(savedOrder);
+        } catch (RuntimeException e) {
+            log.error("Error during order creation, reverting {} successfully reserved items",
+                    successfullyReservedItems.size(), e);
             for (OrderItemRequest reservedItem : successfullyReservedItems) {
                 try {
                     medicineClient.restoreStock(reservedItem.getMedicineId(), reservedItem.getQuantity());
                 } catch (Exception ex) {
-                    log.error("Failed to restore stock for medicine ID: {} during compensation", reservedItem.getMedicineId(), ex);
+                    log.error("Failed to restore stock for medicine ID: {} during compensation",
+                            reservedItem.getMedicineId(), ex);
                 }
             }
-            throw e; // Rethrow to be handled by GlobalExceptionHandler
+            throw e;
         }
-
-        order.setTotalAmount(totalAmount);
-        Order savedOrder = orderRepository.save(order);
-        log.info("Order successfully created with ID: {}", savedOrder.getOrderId());
-        
-        return mapToResponse(savedOrder);
     }
 
     public OrderResponse getOrderById(Long orderId, Long authenticatedUserId, String role) {
@@ -121,11 +128,17 @@ public class OrderService {
             throw new OrderStateException("Order is already cancelled.");
         }
 
-        if (order.getOrderStatus() == OrderStatus.SHIPPED || order.getOrderStatus() == OrderStatus.DELIVERED) {
+        if (order.getOrderStatus() == OrderStatus.SHIPPED
+                || order.getOrderStatus() == OrderStatus.OUT_FOR_DELIVERY
+                || order.getOrderStatus() == OrderStatus.DELIVERED) {
             throw new OrderStateException("Order cannot be cancelled once it has been shipped.");
         }
 
+        cancelLinkedDeliveryIfEligible(orderId, order);
         restoreReservedStock(order);
+        if (order.getPaymentStatus() == PaymentStatus.CREATED || order.getPaymentStatus() == PaymentStatus.PENDING) {
+            order.setPaymentStatus(PaymentStatus.CANCELLED);
+        }
         order.setOrderStatus(OrderStatus.CANCELLED);
         Order savedOrder = orderRepository.save(order);
         log.info("Order {} cancelled and stock restored", orderId);
@@ -138,14 +151,60 @@ public class OrderService {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new OrderNotFoundException("Order not found with ID: " + orderId));
 
+        if (status == OrderStatus.PAID && order.getPaymentStatus() != PaymentStatus.SUCCESS) {
+            throw new OrderStateException("Order cannot be marked PAID without verified payment.");
+        }
+
+        if ((status == OrderStatus.PROCESSING || status == OrderStatus.PACKED
+                || status == OrderStatus.SHIPPED || status == OrderStatus.OUT_FOR_DELIVERY
+                || status == OrderStatus.DELIVERED)
+                && order.getPaymentStatus() != PaymentStatus.SUCCESS) {
+            throw new OrderStateException("Cannot advance fulfillment before payment is completed.");
+        }
+
+        if ((status == OrderStatus.PENDING || status == OrderStatus.PAYMENT_PENDING || status == OrderStatus.PAID)
+                && (order.getOrderStatus() == OrderStatus.SHIPPED
+                || order.getOrderStatus() == OrderStatus.OUT_FOR_DELIVERY
+                || order.getOrderStatus() == OrderStatus.DELIVERED)) {
+            throw new OrderStateException("Cannot revert order status after shipment has been dispatched.");
+        }
+
         if (status == OrderStatus.CANCELLED && order.getOrderStatus() != OrderStatus.CANCELLED) {
+            if (order.getOrderStatus() == OrderStatus.SHIPPED
+                    || order.getOrderStatus() == OrderStatus.OUT_FOR_DELIVERY
+                    || order.getOrderStatus() == OrderStatus.DELIVERED) {
+                throw new OrderStateException("Order cannot be cancelled once it has been shipped.");
+            }
+            cancelLinkedDeliveryIfEligible(orderId, order);
             restoreReservedStock(order);
+            if (order.getPaymentStatus() == PaymentStatus.CREATED || order.getPaymentStatus() == PaymentStatus.PENDING) {
+                order.setPaymentStatus(PaymentStatus.CANCELLED);
+            }
         }
 
         order.setOrderStatus(status);
         Order savedOrder = orderRepository.save(order);
         
         return mapToResponse(savedOrder);
+    }
+
+    private void cancelLinkedDeliveryIfEligible(Long orderId, Order order) {
+        if (deliveryRepository == null) {
+            return;
+        }
+        deliveryRepository.findByOrderId(orderId).ifPresent(delivery -> {
+            DeliveryStatus ds = delivery.getDeliveryStatus();
+            if (ds == DeliveryStatus.SHIPPED || ds == DeliveryStatus.OUT_FOR_DELIVERY
+                    || ds == DeliveryStatus.DELIVERED || ds == DeliveryStatus.RETURNED) {
+                throw new OrderStateException("Order cannot be cancelled once shipment is " + ds + ".");
+            }
+            if (ds != DeliveryStatus.CANCELLED) {
+                delivery.setDeliveryStatus(DeliveryStatus.CANCELLED);
+                delivery.addTrackingEvent(DeliveryStatus.CANCELLED, "Order cancelled; shipment cancelled", null);
+                deliveryRepository.save(delivery);
+                order.setDeliveryStatus(DeliveryStatus.CANCELLED);
+            }
+        });
     }
 
     private void restoreReservedStock(Order order) {
@@ -176,6 +235,11 @@ public class OrderService {
                 .userId(order.getUserId())
                 .totalAmount(order.getTotalAmount())
                 .orderStatus(order.getOrderStatus())
+                .paymentStatus(order.getPaymentStatus())
+                .deliveryStatus(order.getDeliveryStatus())
+                .recipientName(order.getRecipientName())
+                .recipientPhone(order.getRecipientPhone())
+                .shippingAddress(order.getShippingAddress())
                 .createdAt(order.getCreatedAt())
                 .updatedAt(order.getUpdatedAt())
                 .items(itemResponses)

@@ -12,4 +12,8 @@ public class OrderRequest {
     @NotEmpty(message = "Order must contain at least one item")
     @Valid
     private List<OrderItemRequest> items;
+
+    private String recipientName;
+    private String recipientPhone;
+    private String shippingAddress;
 }

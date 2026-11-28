@@ -186,4 +186,76 @@ class AuthenticationFilterTest {
         assertEquals("7", captured.get().getRequest().getHeaders().getFirst("X-User-Id"));
         assertEquals("USER", captured.get().getRequest().getHeaders().getFirst("X-User-Role"));
     }
+
+    @Test
+    void webhookEndpointPassesWithoutTokenAndStripsIdentityHeaders() {
+        AtomicReference<ServerWebExchange> captured = new AtomicReference<>();
+        MockServerHttpRequest request = MockServerHttpRequest
+                .method(HttpMethod.POST, "http://localhost/api/payments/webhook")
+                .header("X-User-Id", "1")
+                .header("X-User-Role", "ADMIN")
+                .build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        filter.filter(exchange, chain(captured)).block();
+
+        assertNotNull(captured.get());
+        assertNull(exchange.getResponse().getStatusCode());
+        assertNull(captured.get().getRequest().getHeaders().getFirst("X-User-Id"));
+        assertNull(captured.get().getRequest().getHeaders().getFirst("X-User-Role"));
+    }
+
+    @Test
+    void userBlockedFromDeliveryAdminEndpoints() {
+        AtomicReference<ServerWebExchange> captured = new AtomicReference<>();
+        MockServerWebExchange createExchange = exchange(HttpMethod.POST, "/api/deliveries",
+                "Bearer " + token("USER", 7L, "user@example.com"));
+        filter.filter(createExchange, chain(captured)).block();
+        assertNull(captured.get());
+        assertEquals(HttpStatus.FORBIDDEN, createExchange.getResponse().getStatusCode());
+
+        MockServerWebExchange updateExchange = exchange(HttpMethod.PATCH, "/api/deliveries/order/10/status",
+                "Bearer " + token("USER", 7L, "user@example.com"));
+        filter.filter(updateExchange, chain(captured)).block();
+        assertNull(captured.get());
+        assertEquals(HttpStatus.FORBIDDEN, updateExchange.getResponse().getStatusCode());
+    }
+
+    @Test
+    void tokenMissingIdentityClaimsRejected() {
+        String incompleteToken = Jwts.builder()
+                .setSubject("user@example.com")
+                .setIssuedAt(new Date())
+                .setExpiration(new Date(System.currentTimeMillis() + 60_000))
+                .signWith(signKey(), SignatureAlgorithm.HS256)
+                .compact();
+
+        AtomicReference<ServerWebExchange> captured = new AtomicReference<>();
+        MockServerWebExchange exchange = exchange(HttpMethod.GET, "/api/orders/my", "Bearer " + incompleteToken);
+
+        filter.filter(exchange, chain(captured)).block();
+
+        assertNull(captured.get());
+        assertEquals(HttpStatus.UNAUTHORIZED, exchange.getResponse().getStatusCode());
+    }
+
+    @Test
+    void expiredTokenRejected() {
+        String expired = Jwts.builder()
+                .claim("role", "USER")
+                .claim("userId", 7L)
+                .setSubject("user@example.com")
+                .setIssuedAt(new Date(System.currentTimeMillis() - 120_000))
+                .setExpiration(new Date(System.currentTimeMillis() - 60_000))
+                .signWith(signKey(), SignatureAlgorithm.HS256)
+                .compact();
+
+        AtomicReference<ServerWebExchange> captured = new AtomicReference<>();
+        MockServerWebExchange exchange = exchange(HttpMethod.GET, "/api/orders/my", "Bearer " + expired);
+
+        filter.filter(exchange, chain(captured)).block();
+
+        assertNull(captured.get());
+        assertEquals(HttpStatus.UNAUTHORIZED, exchange.getResponse().getStatusCode());
+    }
 }

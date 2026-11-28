@@ -33,6 +33,19 @@ public class Order {
     @Column(nullable = false)
     private OrderStatus orderStatus;
 
+    @Enumerated(EnumType.STRING)
+    private PaymentStatus paymentStatus;
+
+    @Enumerated(EnumType.STRING)
+    private DeliveryStatus deliveryStatus;
+
+    private String recipientName;
+
+    private String recipientPhone;
+
+    @Column(length = 500)
+    private String shippingAddress;
+
     @CreationTimestamp
     @Column(updatable = false)
     private LocalDateTime createdAt;

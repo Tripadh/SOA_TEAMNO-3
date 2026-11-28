@@ -110,4 +110,52 @@ public class MedicineServiceTest {
 
         assertThrows(InsufficientStockException.class, () -> medicineService.reserveStock(1L, 110));
     }
+
+    @Test
+    void testUpdateMedicine() {
+        when(medicineRepository.findById(1L)).thenReturn(Optional.of(medicine));
+        when(medicineRepository.save(any(Medicine.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        MedicineRequest updateReq = new MedicineRequest();
+        updateReq.setName("Paracetamol Extra");
+        updateReq.setCategory("Pain Relief");
+        updateReq.setPrice(new BigDecimal("65.00"));
+        updateReq.setStockQuantity(200);
+        updateReq.setPrescriptionRequired(false);
+
+        MedicineResponse updated = medicineService.updateMedicine(1L, updateReq);
+
+        assertEquals("Paracetamol Extra", updated.getName());
+        assertEquals(new BigDecimal("65.00"), updated.getPrice());
+        assertEquals(200, updated.getStockQuantity());
+    }
+
+    @Test
+    void testRestoreStock() {
+        when(medicineRepository.existsById(1L)).thenReturn(true);
+        when(medicineRepository.restoreStock(1L, 5)).thenReturn(1);
+
+        assertDoesNotThrow(() -> medicineService.restoreStock(1L, 5));
+        verify(medicineRepository, times(1)).restoreStock(1L, 5);
+    }
+
+    @Test
+    void testRejectNonPositiveReserveAndRestoreQuantities() {
+        assertThrows(IllegalArgumentException.class, () -> medicineService.reserveStock(1L, 0));
+        assertThrows(IllegalArgumentException.class, () -> medicineService.reserveStock(1L, -3));
+        assertThrows(IllegalArgumentException.class, () -> medicineService.restoreStock(1L, 0));
+        assertThrows(IllegalArgumentException.class, () -> medicineService.restoreStock(1L, -2));
+        verifyNoInteractions(medicineRepository);
+    }
+
+    @Test
+    void testUnknownMedicineThrowsNotFoundOnStockOps() {
+        when(medicineRepository.existsById(999L)).thenReturn(false);
+
+        assertThrows(MedicineNotFoundException.class, () -> medicineService.reserveStock(999L, 2));
+        assertThrows(MedicineNotFoundException.class, () -> medicineService.restoreStock(999L, 2));
+        StockUpdateRequest req = new StockUpdateRequest();
+        req.setStockQuantity(10);
+        assertThrows(MedicineNotFoundException.class, () -> medicineService.updateStock(999L, req));
+    }
 }

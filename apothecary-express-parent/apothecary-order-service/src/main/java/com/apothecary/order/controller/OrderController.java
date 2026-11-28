@@ -61,7 +61,11 @@ public class OrderController {
     @PatchMapping("/{id}/status")
     public ResponseEntity<OrderResponse> updateOrderStatus(
             @PathVariable Long id,
+            @RequestHeader("X-User-Role") String role,
             @Valid @RequestBody OrderStatusUpdateRequest request) {
+        if (!"ADMIN".equals(role)) {
+            throw new UnauthorizedOrderAccessException("Admin access required.");
+        }
         return ResponseEntity.ok(orderService.updateOrderStatus(id, request.getStatus()));
     }
 }
