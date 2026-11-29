@@ -1,0 +1,45 @@
+# Shared Spring Boot configuration for the Apothecary Express client services
+# (auth-service, medicine-service, order-service, api-gateway).
+#
+# Imported by each service's own application.yml:
+#
+#   spring:
+#     config:
+#       import:
+#         - optional:file:./config/application-common.yml
+#         - optional:file:../config/application-common.yml
+#
+# Rules for this file:
+#   1. Only properties that appear in NO other file may live here, so this
+#      document can never conflict with a service's own values.
+#   2. spring.datasource.url / username / password must NOT live here — each
+#      service points at a different database.
+
+spring:
+  datasource:
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
+eureka:
+  client:
+    registry-fetch-interval-seconds: 5
+    service-url:
+      defaultZone: ${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE:http://localhost:8761/eureka/}
+  instance:
+    prefer-ip-address: true
+
+management:
+  info:
+    env:
+      enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info
