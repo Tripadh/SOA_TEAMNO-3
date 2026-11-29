@@ -306,7 +306,7 @@ docker compose ps
 | Medicine Service | http://localhost:8082 | 8082 (also 9002) |
 | Order Service | http://localhost:8083 | 8083 (also 9003) |
 | Eureka Dashboard | http://localhost:8761 | 8761 |
-| PostgreSQL | `localhost:5432` | 5432 |
+| PostgreSQL | `localhost:5432` | 5432 (set `POSTGRES_PORT` to change the host port if 5432 is taken) |
 
 The browser only ever talks to the frontend on port **3000**; nginx reverse-proxies `/api` to the API Gateway, so no CORS configuration is needed.
 
