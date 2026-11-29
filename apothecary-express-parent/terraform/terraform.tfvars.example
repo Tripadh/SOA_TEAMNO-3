@@ -1,0 +1,38 @@
+# ============================================================
+# Apothecary Express – Terraform Configuration Variables Example
+# Copy this file to terraform.tfvars and customize with your values.
+# Never commit terraform.tfvars or private keys to source control.
+# ============================================================
+
+# Target AWS Region
+aws_region = "us-east-1"
+
+# Project metadata
+project_name = "apothecary-express"
+environment  = "dev"
+
+# EC2 Instance Sizing
+# Recommended: t3.large (2 vCPU, 8 GB RAM) for 5 Spring Boot JVMs + PostgreSQL
+# Budget alternative: t3.medium (2 vCPU, 4 GB RAM + swap)
+instance_type    = "t3.large"
+root_volume_size = 25
+
+# SSH Security
+# IMPORTANT: Replace with your actual public IPv4 address with /32 prefix.
+# Run 'curl -s https://checkip.amazonaws.com' to get your IP.
+# NEVER leave this open to 0.0.0.0/0 in production.
+trusted_ssh_cidr = "203.0.113.50/32"
+
+# API Gateway Ingress (port 8080)
+gateway_ingress_cidr = "0.0.0.0/0"
+
+# SSH Key Pair Selection (choose Option A or Option B)
+# Option A: Use an existing AWS Key Pair in the specified region
+existing_key_name = "apothecary-express-key"
+
+# Option B: Have Terraform create a key pair from an existing public key string
+# create_key_pair = false
+# public_key      = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... user@example.com"
+
+# Optional explicit AMI ID (leave commented to auto-discover latest Ubuntu 24.04 LTS)
+# ami_id = "ami-0c7217cdde317cfec"

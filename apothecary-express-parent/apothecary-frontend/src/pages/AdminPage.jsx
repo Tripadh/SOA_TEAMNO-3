@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { useToast } from '../context/ToastContext';
 import {
+  DELIVERY_TRANSITIONS,
   STATUS_META,
   formatCurrency,
   formatDate,
@@ -12,6 +13,7 @@ import {
 import EmptyState from '../components/EmptyState';
 import Icon from '../components/Icons';
 import Modal from '../components/Modal';
+import StatusBadge from '../components/StatusBadge';
 import { InlineSpinner, PageLoader } from '../components/Skeleton';
 
 const EMPTY_FORM = {
@@ -22,8 +24,27 @@ const EMPTY_FORM = {
   prescriptionRequired: false,
 };
 
-const ORDER_STATUSES = ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED'];
-const ACTIVE_STATUSES = ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED'];
+const ORDER_STATUSES = [
+  'PAYMENT_PENDING',
+  'PAID',
+  'CONFIRMED',
+  'PROCESSING',
+  'PACKED',
+  'SHIPPED',
+  'OUT_FOR_DELIVERY',
+  'DELIVERED',
+  'CANCELLED',
+];
+const ACTIVE_STATUSES = [
+  'PENDING',
+  'PAYMENT_PENDING',
+  'PAID',
+  'CONFIRMED',
+  'PROCESSING',
+  'PACKED',
+  'SHIPPED',
+  'OUT_FOR_DELIVERY',
+];
 
 export default function AdminPage() {
   const toast = useToast();
@@ -46,18 +67,34 @@ export default function AdminPage() {
   const [stockSaving, setStockSaving] = useState(false);
 
   const [updatingOrder, setUpdatingOrder] = useState(null);
+  const [deliveriesByOrder, setDeliveriesByOrder] = useState({});
+  const [shipmentTarget, setShipmentTarget] = useState(null);
+  const [shipmentForm, setShipmentForm] = useState({
+    courierPartner: 'BlueDart Express',
+    trackingNumber: '',
+    deliveryAddress: '',
+    notes: '',
+  });
+  const [shipmentSaving, setShipmentSaving] = useState(false);
 
   const load = async () => {
     setLoading(true);
     setError('');
     try {
-      const [medicinesResponse, ordersResponse] = await Promise.all([
+      const [medicinesResponse, ordersResponse, deliveriesResponse] = await Promise.all([
         api.get('/medicines'),
         api.get('/orders'),
+        api.get('/deliveries').catch(() => ({ data: [] })),
       ]);
       setMedicines(Array.isArray(medicinesResponse.data) ? medicinesResponse.data : []);
       const orderList = Array.isArray(ordersResponse.data) ? ordersResponse.data : [];
       setOrders([...orderList].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)));
+      const deliveryList = Array.isArray(deliveriesResponse.data) ? deliveriesResponse.data : [];
+      const map = {};
+      deliveryList.forEach((d) => {
+        map[d.orderId] = d;
+      });
+      setDeliveriesByOrder(map);
     } catch (requestError) {
       setError(getErrorMessage(requestError, 'Could not load admin data.'));
     } finally {
@@ -197,6 +234,65 @@ export default function AdminPage() {
       }
     } catch (requestError) {
       toast.error('Could not update order', getErrorMessage(requestError));
+    } finally {
+      setUpdatingOrder(null);
+    }
+  };
+
+  const openShipmentModal = (order) => {
+    setShipmentTarget(order);
+    setShipmentForm({
+      courierPartner: 'BlueDart Express',
+      trackingNumber: '',
+      deliveryAddress: order.shippingAddress || '',
+      notes: '',
+    });
+  };
+
+  const createShipment = async () => {
+    if (!shipmentTarget || shipmentSaving) return;
+    if (!shipmentForm.courierPartner.trim()) {
+      toast.error('Courier required', 'Enter a courier partner name.');
+      return;
+    }
+    setShipmentSaving(true);
+    try {
+      const { data } = await api.post('/deliveries', {
+        orderId: shipmentTarget.orderId,
+        courierPartner: shipmentForm.courierPartner.trim(),
+        trackingNumber: shipmentForm.trackingNumber.trim() || undefined,
+        deliveryAddress: shipmentForm.deliveryAddress.trim() || undefined,
+        notes: shipmentForm.notes.trim() || undefined,
+      });
+      setDeliveriesByOrder((prev) => ({ ...prev, [data.orderId]: data }));
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.orderId === data.orderId
+            ? { ...o, deliveryStatus: data.deliveryStatus, orderStatus: 'PROCESSING' }
+            : o,
+        ),
+      );
+      toast.success('Shipment created', `Tracking #${data.trackingNumber}`);
+      setShipmentTarget(null);
+    } catch (err) {
+      toast.error('Could not create shipment', getErrorMessage(err));
+    } finally {
+      setShipmentSaving(false);
+    }
+  };
+
+  const updateDeliveryStatus = async (order, nextStatus) => {
+    if (!nextStatus || updatingOrder) return;
+    setUpdatingOrder(order.orderId);
+    try {
+      const { data } = await api.patch(`/deliveries/order/${order.orderId}/status`, {
+        status: nextStatus,
+      });
+      setDeliveriesByOrder((prev) => ({ ...prev, [data.orderId]: data }));
+      await load();
+      toast.success('Delivery updated', `Order #${order.orderId} → ${STATUS_META[nextStatus]?.label || nextStatus}`);
+    } catch (err) {
+      toast.error('Invalid transition', getErrorMessage(err));
     } finally {
       setUpdatingOrder(null);
     }
@@ -467,11 +563,23 @@ export default function AdminPage() {
                         <th>Placed</th>
                         <th>Items</th>
                         <th>Total</th>
+                        <th>Payment</th>
+                        <th>Delivery</th>
                         <th>Status</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredOrders.map((order) => (
+                      {filteredOrders.map((order) => {
+                        const delivery = deliveriesByOrder[order.orderId];
+                        const validNext = delivery
+                          ? DELIVERY_TRANSITIONS[delivery.deliveryStatus] || []
+                          : [];
+                        const canShip =
+                          !delivery &&
+                          order.paymentStatus === 'SUCCESS' &&
+                          order.orderStatus !== 'CANCELLED';
+
+                        return (
                         <tr key={order.orderId}>
                           <td>
                             <div className="table-med">
@@ -490,6 +598,43 @@ export default function AdminPage() {
                           </td>
                           <td className="strong-cell">{formatCurrency(order.totalAmount)}</td>
                           <td>
+                            <StatusBadge status={order.paymentStatus || 'CREATED'} />
+                          </td>
+                          <td>
+                            {delivery ? (
+                              <div className="status-select-wrap">
+                                <select
+                                  className={`status-select status-${(STATUS_META[delivery.deliveryStatus] || {}).tone || 'pending'}`}
+                                  value={delivery.deliveryStatus}
+                                  disabled={updatingOrder === order.orderId || validNext.length === 0}
+                                  onChange={(event) => updateDeliveryStatus(order, event.target.value)}
+                                  aria-label={`Delivery status for order ${order.orderId}`}
+                                >
+                                  <option value={delivery.deliveryStatus}>
+                                    {STATUS_META[delivery.deliveryStatus]?.label || delivery.deliveryStatus}
+                                  </option>
+                                  {validNext.map((st) => (
+                                    <option key={st} value={st}>
+                                      {STATUS_META[st]?.label || st}
+                                    </option>
+                                  ))}
+                                </select>
+                                <span className="muted" style={{ fontSize: '0.75rem', display: 'block' }}>
+                                  {delivery.trackingNumber}
+                                </span>
+                              </div>
+                            ) : canShip ? (
+                              <button
+                                className="btn btn-primary btn-sm"
+                                onClick={() => openShipmentModal(order)}
+                              >
+                                <Icon name="truck" size={14} /> Create shipment
+                              </button>
+                            ) : (
+                              <span className="muted">Awaiting payment</span>
+                            )}
+                          </td>
+                          <td>
                             <div className="status-select-wrap">
                               <select
                                 className={`status-select status-${(STATUS_META[order.orderStatus] || {}).tone || 'pending'}`}
@@ -498,17 +643,32 @@ export default function AdminPage() {
                                 onChange={(event) => updateOrderStatus(order, event.target.value)}
                                 aria-label={`Status for order ${order.orderId}`}
                               >
-                                {ORDER_STATUSES.map((status) => (
-                                  <option key={status} value={status}>
-                                    {STATUS_META[status].label}
-                                  </option>
-                                ))}
+                                {ORDER_STATUSES.map((status) => {
+                                  const requiresPayment = [
+                                    'PAID',
+                                    'PROCESSING',
+                                    'PACKED',
+                                    'SHIPPED',
+                                    'OUT_FOR_DELIVERY',
+                                    'DELIVERED',
+                                  ].includes(status);
+                                  const disabled =
+                                    requiresPayment &&
+                                    order.paymentStatus !== 'SUCCESS' &&
+                                    order.orderStatus !== status;
+                                  return (
+                                    <option key={status} value={status} disabled={disabled}>
+                                      {STATUS_META[status]?.label || status}
+                                    </option>
+                                  );
+                                })}
                               </select>
                               {updatingOrder === order.orderId && <InlineSpinner />}
                             </div>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -625,6 +785,60 @@ export default function AdminPage() {
         <p className="modal-text small">
           This sets the absolute stock level and is written through the medicine service.
         </p>
+      </Modal>
+
+      <Modal
+        open={Boolean(shipmentTarget)}
+        onClose={() => setShipmentTarget(null)}
+        title={shipmentTarget ? `Create shipment for Order #${shipmentTarget.orderId}` : 'Create shipment'}
+        subtitle="Only paid orders can be dispatched."
+        size="sm"
+        footer={
+          <div className="modal-actions">
+            <button className="btn btn-ghost" onClick={() => setShipmentTarget(null)}>
+              Cancel
+            </button>
+            <button className="btn btn-primary" onClick={createShipment} disabled={shipmentSaving}>
+              {shipmentSaving ? <InlineSpinner /> : <Icon name="truck" size={16} />}
+              {shipmentSaving ? 'Creating…' : 'Create shipment'}
+            </button>
+          </div>
+        }
+      >
+        <div className="form-grid">
+          <label className="field span-2">
+            <span>Courier partner</span>
+            <input
+              value={shipmentForm.courierPartner}
+              onChange={(e) => setShipmentForm({ ...shipmentForm, courierPartner: e.target.value })}
+              placeholder="e.g. BlueDart Express"
+            />
+          </label>
+          <label className="field span-2">
+            <span>Tracking number (optional, auto-generated if blank)</span>
+            <input
+              value={shipmentForm.trackingNumber}
+              onChange={(e) => setShipmentForm({ ...shipmentForm, trackingNumber: e.target.value })}
+              placeholder="APX-..."
+            />
+          </label>
+          <label className="field span-2">
+            <span>Delivery address</span>
+            <input
+              value={shipmentForm.deliveryAddress}
+              onChange={(e) => setShipmentForm({ ...shipmentForm, deliveryAddress: e.target.value })}
+              placeholder="Customer delivery address"
+            />
+          </label>
+          <label className="field span-2">
+            <span>Notes (optional)</span>
+            <input
+              value={shipmentForm.notes}
+              onChange={(e) => setShipmentForm({ ...shipmentForm, notes: e.target.value })}
+              placeholder="Cold-chain / fragile instructions"
+            />
+          </label>
+        </div>
       </Modal>
     </div>
   );

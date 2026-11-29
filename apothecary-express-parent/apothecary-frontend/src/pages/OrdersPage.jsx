@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useCart } from '../context/CartContext';
 import { useToast } from '../context/ToastContext';
 import {
+  DELIVERY_FLOW,
   ORDER_FLOW,
   STATUS_META,
   canCancel,
@@ -25,7 +26,16 @@ const FILTERS = [
   { key: 'cancelled', label: 'Cancelled' },
 ];
 
-const ACTIVE_STATUSES = ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED'];
+const ACTIVE_STATUSES = [
+  'PENDING',
+  'PAYMENT_PENDING',
+  'PAID',
+  'CONFIRMED',
+  'PROCESSING',
+  'PACKED',
+  'SHIPPED',
+  'OUT_FOR_DELIVERY',
+];
 
 function statusMatch(order, filterKey) {
   if (filterKey === 'active') return ACTIVE_STATUSES.includes(order.orderStatus);
@@ -38,6 +48,8 @@ export default function OrdersPage() {
   const { addItem } = useCart();
   const toast = useToast();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const confirmedOrderId = searchParams.get('confirmed');
 
   const [orders, setOrders] = useState([]);
   const [medicines, setMedicines] = useState([]);
@@ -47,6 +59,10 @@ export default function OrdersPage() {
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(null);
+  const [selectedPayment, setSelectedPayment] = useState(null);
+  const [selectedDelivery, setSelectedDelivery] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [payingOrderId, setPayingOrderId] = useState(null);
   const [cancelTarget, setCancelTarget] = useState(null);
   const [cancelling, setCancelling] = useState(false);
 
@@ -159,6 +175,79 @@ export default function OrdersPage() {
     }
   };
 
+  const openOrderDetails = async (order) => {
+    setSelected(order);
+    setSelectedPayment(null);
+    setSelectedDelivery(null);
+    setDetailLoading(true);
+    try {
+      const [payRes, delRes] = await Promise.allSettled([
+        api.get(`/payments/order/${order.orderId}`),
+        api.get(`/deliveries/order/${order.orderId}`),
+      ]);
+      if (payRes.status === 'fulfilled') setSelectedPayment(payRes.value.data);
+      if (delRes.status === 'fulfilled') setSelectedDelivery(delRes.value.data);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const handlePayNow = async (order) => {
+    if (payingOrderId) return;
+    setPayingOrderId(order.orderId);
+    try {
+      const { data: paymentData } = await api.post('/payments/initiate', { orderId: order.orderId });
+      if (!window.Razorpay || !paymentData?.gatewayKeyId || !paymentData?.gatewayOrderId) {
+        toast.info('Payment initiated', `Gateway order ${paymentData.gatewayOrderId || 'created'}.`);
+        return;
+      }
+      const rzp = new window.Razorpay({
+        key: paymentData.gatewayKeyId,
+        amount: Math.round(Number(paymentData.amount) * 100),
+        currency: paymentData.currency || 'INR',
+        name: 'Apothecary Express',
+        description: `Order #${order.orderId}`,
+        order_id: paymentData.gatewayOrderId,
+        handler: async (response) => {
+          try {
+            await api.post('/payments/verify', {
+              orderId: order.orderId,
+              gatewayOrderId: response.razorpay_order_id,
+              gatewayPaymentId: response.razorpay_payment_id,
+              gatewaySignature: response.razorpay_signature,
+            });
+            toast.success('Payment verified', `Order #${order.orderId} is now paid.`);
+            await loadData(true);
+            if (selected?.orderId === order.orderId) openOrderDetails({ ...order, paymentStatus: 'SUCCESS', orderStatus: 'PAID' });
+          } catch (err) {
+            toast.error('Verification failed', getErrorMessage(err));
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            toast.info('Payment pending', 'You can complete payment anytime from My Orders.');
+          },
+        },
+      });
+      rzp.on('payment.failed', async (failure) => {
+        try {
+          await api.post(`/payments/${order.orderId}/fail`, {
+            reason: failure?.error?.description || 'Payment failed',
+          });
+          await loadData(true);
+        } catch {
+          // Ignore secondary error
+        }
+        toast.error('Payment failed', failure?.error?.description || 'Stock was restored.');
+      });
+      rzp.open();
+    } catch (err) {
+      toast.error('Could not start payment', getErrorMessage(err));
+    } finally {
+      setPayingOrderId(null);
+    }
+  };
+
   const renderTimeline = (order) => {
     const currentIndex = ORDER_FLOW.indexOf(order.orderStatus);
 
@@ -216,6 +305,33 @@ export default function OrdersPage() {
           </button>
         </div>
       </div>
+
+      {confirmedOrderId && (
+        <div
+          className="cancelled-banner"
+          style={{
+            background: 'var(--bg-soft, #eefaf3)',
+            borderColor: 'var(--accent, #16a34a)',
+            color: 'var(--text, #14532d)',
+            marginBottom: '1rem',
+            justifyContent: 'space-between',
+          }}
+        >
+          <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Icon name="check" size={16} />
+            <strong>Order #{confirmedOrderId} confirmed!</strong> Payment is verified and your order is queued for fulfillment.
+          </span>
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              searchParams.delete('confirmed');
+              setSearchParams(searchParams, { replace: true });
+            }}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {error ? (
         <EmptyState
@@ -319,7 +435,10 @@ export default function OrdersPage() {
                       <span className="order-id">Order #{order.orderId}</span>
                       <span className="order-date">{formatDate(order.createdAt, true)}</span>
                     </div>
-                    <StatusBadge status={order.orderStatus} />
+                    <div className="order-actions">
+                      {order.paymentStatus && <StatusBadge status={order.paymentStatus} />}
+                      <StatusBadge status={order.orderStatus} />
+                    </div>
                   </div>
 
                   <div className="order-items">
@@ -358,10 +477,20 @@ export default function OrdersPage() {
                       <strong>{formatCurrency(order.totalAmount)}</strong>
                     </div>
                     <div className="order-actions">
-                      <button className="btn btn-ghost btn-sm" onClick={() => setSelected(order)}>
+                      <button className="btn btn-ghost btn-sm" onClick={() => openOrderDetails(order)}>
                         <Icon name="eye" size={15} />
                         Details
                       </button>
+                      {order.orderStatus !== 'CANCELLED' && order.paymentStatus !== 'SUCCESS' && (
+                        <button
+                          className="btn btn-primary btn-sm"
+                          onClick={() => handlePayNow(order)}
+                          disabled={payingOrderId === order.orderId}
+                        >
+                          {payingOrderId === order.orderId ? <InlineSpinner /> : <Icon name="shield" size={15} />}
+                          Pay now
+                        </button>
+                      )}
                       {canCancel(order.orderStatus) && (
                         <button className="btn btn-soft btn-sm" onClick={() => setCancelTarget(order)}>
                           <Icon name="x" size={15} />
@@ -451,6 +580,111 @@ export default function OrdersPage() {
                 <strong>{selected.items?.reduce((total, item) => total + item.quantity, 0)} units</strong>
               </div>
             </div>
+
+            {detailLoading ? (
+              <p className="modal-text small">Loading payment and delivery tracking…</p>
+            ) : (
+              <>
+                {selectedPayment && (
+                  <div className="detail-meta-grid" style={{ marginTop: '1rem' }}>
+                    <div>
+                      <span>Payment status</span>
+                      <strong><StatusBadge status={selectedPayment.status} /></strong>
+                    </div>
+                    <div>
+                      <span>Gateway</span>
+                      <strong>{selectedPayment.gatewayName}</strong>
+                    </div>
+                    <div>
+                      <span>Gateway Order ID</span>
+                      <strong>{selectedPayment.gatewayOrderId || '—'}</strong>
+                    </div>
+                    <div>
+                      <span>Payment ID</span>
+                      <strong>{selectedPayment.gatewayPaymentId || '—'}</strong>
+                    </div>
+                    {selectedPayment.paidAt && (
+                      <div>
+                        <span>Paid at</span>
+                        <strong>{formatDate(selectedPayment.paidAt, true)}</strong>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {selectedDelivery && (
+                  <div style={{ marginTop: '1rem' }}>
+                    <h4 style={{ marginBottom: '0.5rem' }}>Delivery Tracking</h4>
+                    <div className="timeline">
+                      {DELIVERY_FLOW.map((step) => {
+                        const idx = DELIVERY_FLOW.indexOf(selectedDelivery.deliveryStatus);
+                        const stepIdx = DELIVERY_FLOW.indexOf(step);
+                        const state = idx >= 0 && stepIdx < idx ? 'done' : stepIdx === idx ? 'current' : '';
+                        return (
+                          <div className={`timeline-step ${state}`} key={step}>
+                            <span className="timeline-dot">
+                              {state === 'done' ? <Icon name="check" size={11} strokeWidth={3} /> : null}
+                            </span>
+                            <span className="timeline-label">{STATUS_META[step]?.label || step}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="detail-meta-grid" style={{ marginTop: '0.75rem' }}>
+                      <div>
+                        <span>Tracking number</span>
+                        <strong>{selectedDelivery.trackingNumber}</strong>
+                      </div>
+                      <div>
+                        <span>Courier</span>
+                        <strong>{selectedDelivery.courierPartner}</strong>
+                      </div>
+                      <div>
+                        <span>Delivery status</span>
+                        <strong><StatusBadge status={selectedDelivery.deliveryStatus} /></strong>
+                      </div>
+                      <div>
+                        <span>Recipient</span>
+                        <strong>
+                          {selectedDelivery.recipientName}
+                          {selectedDelivery.recipientPhone ? ` · ${selectedDelivery.recipientPhone}` : ''}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Address</span>
+                        <strong>{selectedDelivery.deliveryAddress}</strong>
+                      </div>
+                      <div>
+                        <span>Shipment created</span>
+                        <strong>{formatDate(selectedDelivery.createdAt, true)}</strong>
+                      </div>
+                      {selectedDelivery.shippedAt && (
+                        <div>
+                          <span>Shipped at</span>
+                          <strong>{formatDate(selectedDelivery.shippedAt, true)}</strong>
+                        </div>
+                      )}
+                      <div>
+                        <span>Estimated delivery</span>
+                        <strong>{formatDate(selectedDelivery.estimatedDeliveryAt, false)}</strong>
+                      </div>
+                      {selectedDelivery.deliveredAt && (
+                        <div>
+                          <span>Delivered at</span>
+                          <strong>{formatDate(selectedDelivery.deliveredAt, true)}</strong>
+                        </div>
+                      )}
+                      {selectedDelivery.notes && (
+                        <div>
+                          <span>Notes</span>
+                          <strong>{selectedDelivery.notes}</strong>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         )}
       </Modal>

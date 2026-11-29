@@ -3,6 +3,7 @@ package com.apothecary.order.payment;
 import com.apothecary.order.exception.PaymentGatewayException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -44,6 +45,16 @@ public class RazorpayGatewayClient implements PaymentGatewayClient {
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
+    }
+
+    @PostConstruct
+    void logConfigurationStatus() {
+        if (keyId.isEmpty() || keySecret.isEmpty()) {
+            log.warn("Razorpay test credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured. Payment initiation will return 503.");
+        } else {
+            String maskedKeyId = keyId.length() > 8 ? keyId.substring(0, 8) + "***" : "***";
+            log.info("Razorpay gateway configured in test/sandbox mode (keyId={})", maskedKeyId);
+        }
     }
 
     @Override

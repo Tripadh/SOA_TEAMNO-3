@@ -12,11 +12,71 @@ import { InlineSpinner } from '../components/Skeleton';
 
 export default function CartPage() {
   const { items, removeItem, setQuantity, clearCart, subtotal, count } = useCart();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   const [placing, setPlacing] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [recipientName, setRecipientName] = useState(user?.name || '');
+  const [recipientPhone, setRecipientPhone] = useState('');
+  const [shippingAddress, setShippingAddress] = useState('');
+
+  const openRazorpayCheckout = (orderData, paymentData) => {
+    if (!window.Razorpay || !paymentData?.gatewayKeyId || !paymentData?.gatewayOrderId) {
+      toast.info('Order created', 'Complete payment from your Orders page.');
+      navigate('/orders');
+      return;
+    }
+
+    const rzp = new window.Razorpay({
+      key: paymentData.gatewayKeyId,
+      amount: Math.round(Number(paymentData.amount) * 100),
+      currency: paymentData.currency || 'INR',
+      name: 'Apothecary Express',
+      description: `Order #${orderData.orderId}`,
+      order_id: paymentData.gatewayOrderId,
+      prefill: {
+        name: recipientName || user?.name || '',
+        email: user?.email || '',
+        contact: recipientPhone || '',
+      },
+      handler: async (response) => {
+        try {
+          await api.post('/payments/verify', {
+            orderId: orderData.orderId,
+            gatewayOrderId: response.razorpay_order_id,
+            gatewayPaymentId: response.razorpay_payment_id,
+            gatewaySignature: response.razorpay_signature,
+          });
+          toast.success('Payment verified', `Order #${orderData.orderId} is paid and ready for fulfillment.`);
+          navigate(`/orders?confirmed=${orderData.orderId}`);
+        } catch (verifyError) {
+          toast.error('Payment verification failed', getErrorMessage(verifyError));
+          navigate('/orders');
+        }
+      },
+      modal: {
+        ondismiss: () => {
+          toast.info('Payment pending', 'You can complete payment anytime from My Orders.');
+          navigate('/orders');
+        },
+      },
+    });
+
+    rzp.on('payment.failed', async (failure) => {
+      try {
+        await api.post(`/payments/${orderData.orderId}/fail`, {
+          reason: failure?.error?.description || 'Payment failed in checkout',
+        });
+      } catch {
+        // Ignore secondary failure logging errors
+      }
+      toast.error('Payment failed', failure?.error?.description || 'Reserved stock was released.');
+      navigate('/orders');
+    });
+
+    rzp.open();
+  };
 
   const placeOrder = async () => {
     if (items.length === 0 || placing) return;
@@ -29,12 +89,24 @@ export default function CartPage() {
 
     setPlacing(true);
     try {
-      await api.post('/orders', {
+      const { data: orderData } = await api.post('/orders', {
         items: items.map((item) => ({ medicineId: item.medicineId, quantity: item.quantity })),
+        recipientName: recipientName.trim() || user?.name || undefined,
+        recipientPhone: recipientPhone.trim() || undefined,
+        shippingAddress: shippingAddress.trim() || undefined,
       });
       clearCart();
-      toast.success('Order placed', 'Stock was reserved and your order is confirmed.');
-      navigate('/orders');
+      toast.success('Order placed', 'Stock reserved. Initiating payment…');
+
+      try {
+        const { data: paymentData } = await api.post('/payments/initiate', {
+          orderId: orderData.orderId,
+        });
+        openRazorpayCheckout(orderData, paymentData);
+      } catch (paymentError) {
+        toast.info('Order saved (payment pending)', getErrorMessage(paymentError));
+        navigate('/orders');
+      }
     } catch (error) {
       toast.error('Could not place order', getErrorMessage(error));
     } finally {
@@ -163,6 +235,35 @@ export default function CartPage() {
             <span>Total</span>
             <span>{formatCurrency(subtotal)}</span>
           </div>
+
+          {isAuthenticated && (
+            <div className="form-grid" style={{ marginBottom: '1rem' }}>
+              <label className="field span-2">
+                <span>Recipient name</span>
+                <input
+                  value={recipientName}
+                  onChange={(e) => setRecipientName(e.target.value)}
+                  placeholder="Full name for delivery"
+                />
+              </label>
+              <label className="field span-2">
+                <span>Phone</span>
+                <input
+                  value={recipientPhone}
+                  onChange={(e) => setRecipientPhone(e.target.value)}
+                  placeholder="Contact number"
+                />
+              </label>
+              <label className="field span-2">
+                <span>Delivery address</span>
+                <input
+                  value={shippingAddress}
+                  onChange={(e) => setShippingAddress(e.target.value)}
+                  placeholder="Street, city, PIN code"
+                />
+              </label>
+            </div>
+          )}
 
           <button className="btn btn-primary btn-block" onClick={placeOrder} disabled={placing}>
             {placing ? (
