@@ -114,24 +114,24 @@ graph TD
 ```
 apothecary-express-parent/
 ├── pom.xml
+├── Dockerfile                    # one build stage → five runtime targets
+├── docker-compose.yml            # the single entry point for the whole stack
+├── .dockerignore
+├── .env.example
+├── config/
+│   └── application-common.yml    # shared Eureka / Actuator / JPA configuration
+├── docker/
+│   └── init.sql                  # creates auth_db, medicine_db, order_db
 ├── apothecary-eureka-server/
-│   ├── pom.xml
-│   └── src/main/resources/application.yml
-├── apothecary-api-gateway/
-│   ├── pom.xml
-│   └── src/main/resources/application.yml
 ├── apothecary-auth-service/
-│   ├── pom.xml
-│   └── src/main/resources/application.yml
 ├── apothecary-medicine-service/
-│   ├── pom.xml
-│   └── src/main/resources/application.yml
 ├── apothecary-order-service/
-│   ├── pom.xml
-│   └── src/main/resources/application.yml
+├── apothecary-api-gateway/
 └── apothecary-frontend/
-    ├── package.json
-    └── src/App.jsx
+    ├── Dockerfile                # Node build → nginx runtime
+    ├── nginx/                   # server block + runtime config script
+    ├── public/config.js
+    └── src/
 ```
 
 ---
@@ -280,35 +280,65 @@ Every service exposes Actuator `health` and `info` on its own port:
 
 ## 🚀 Getting Started
 
-### Prerequisites
-- Java 21
-- Maven
-- PostgreSQL (three instances/databases: `auth_db`, `medicine_db`, `order_db`)
-- Node.js (for the frontend)
+### With Docker (recommended)
 
-### Startup Sequence
+Requires Docker with the Compose plugin. Nothing else — no local Java, Maven, PostgreSQL or Node.
 
 ```bash
-# 1. Start PostgreSQL databases (auth_db, medicine_db, order_db)
+cd apothecary-express-parent
+
+# 1. Create your environment file
+cp .env.example .env
+#    edit .env: set POSTGRES_PASSWORD, JWT_SECRET and the Razorpay keys
+
+# 2. Build every image and start the whole stack
+docker compose up --build
+
+# 3. Check that every service is healthy
+docker compose ps
+```
+
+| Service | URL | Container port |
+|---|---|---|
+| Frontend (React SPA) | http://localhost:3000 | 3000 → 80 |
+| API Gateway | http://localhost:8080 | 8080 (also 9000) |
+| Auth Service | http://localhost:8081 | 8081 (also 9001) |
+| Medicine Service | http://localhost:8082 | 8082 (also 9002) |
+| Order Service | http://localhost:8083 | 8083 (also 9003) |
+| Eureka Dashboard | http://localhost:8761 | 8761 |
+| PostgreSQL | `localhost:5432` | 5432 |
+
+The browser only ever talks to the frontend on port **3000**; nginx reverse-proxies `/api` to the API Gateway, so no CORS configuration is needed.
+
+```bash
+docker compose logs -f          # follow the logs
+docker compose down             # stop
+docker compose down -v          # stop and delete the database volume
+```
+
+### Without Docker
+
+```bash
+# 1. Start PostgreSQL (auth_db, medicine_db, order_db)
 
 # 2. Start Eureka Server
-cd apothecary-eureka-server
-mvn spring-boot:run
+cd apothecary-eureka-server && mvn spring-boot:run
 
 # 3. Start core services
-cd apothecary-auth-service && mvn spring-boot:run
+cd apothecary-auth-service    && mvn spring-boot:run
 cd apothecary-medicine-service && mvn spring-boot:run
-cd apothecary-order-service && mvn spring-boot:run
+cd apothecary-order-service    && mvn spring-boot:run
 
 # 4. Start the API Gateway
 cd apothecary-api-gateway && mvn spring-boot:run
 
 # 5. Start the frontend
-cd apothecary-frontend
-npm run dev
+cd apothecary-frontend && npm run dev
 ```
 
 > ⚠️ Start services in this order — Eureka first, then the core services, then the Gateway — so registration completes before routing begins.
+
+The shared configuration in `config/application-common.yml` is picked up automatically whether you run from the repository root or from inside a module directory.
 
 ### Configuration overrides
 
@@ -321,6 +351,8 @@ Every service reads configuration from `application.yml` with environment-variab
 | `ADMIN_NAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Auth Service (startup seed) | `Apothecary Admin` / `admin@apothecary.com` / `Admin@12345` |
 | `EUREKA_CLIENT_SERVICEURL_DEFAULTZONE` | all services | `http://localhost:8761/eureka/` |
 | `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET` | Order Service | empty (required for live Razorpay sandbox calls) |
+| `PUBLIC_API_URL` | Frontend (nginx) | `/api` — the same-origin path nginx proxies to the gateway |
+| `API_GATEWAY_HOST` / `API_GATEWAY_PORT` | Frontend (nginx) | `api-gateway` / `8080` |
 
 Hibernate uses `ddl-auto: update`, so all three databases (`auth_db`, `medicine_db`, `order_db`) are created/updated automatically on startup and data persists across restarts.
 
