@@ -1,0 +1,244 @@
+# Single entry point for the whole Apothecary Express platform.
+#
+#   docker compose up --build      # build every image and start the stack
+#   docker compose ps              # check health of every service
+#   docker compose down -v         # stop and remove the database volume
+#
+# Secrets come from the .env file in this directory, which Compose loads
+# automatically. See .env.example for every supported variable.
+
+name: apothecary-express
+
+services:
+  postgresdb:
+    image: postgres:16-alpine
+    container_name: postgresdb
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-docker}
+      POSTGRES_DB: ${POSTGRES_DB:-projectdb}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-projectdb}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      apothecary-network:
+        aliases:
+          - postgres
+          - postgresdb
+
+  eureka-server:
+    image: rampranai-0104/eureka-server:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime-eureka
+    container_name: eureka-server
+    restart: unless-stopped
+    ports:
+      - "8761:8761"
+    environment:
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--Xms128m -Xmx512m}"
+      EUREKA_INSTANCE_HOSTNAME: eureka-server
+      EUREKA_CLIENT_REGISTER_WITH_EUREKA: "false"
+      EUREKA_CLIENT_FETCH_REGISTRY: "false"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8761/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - apothecary-network
+
+  auth-service:
+    image: rampranai-0104/auth-service:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime-auth
+    container_name: auth-service
+    restart: unless-stopped
+    ports:
+      - "8081:8081"
+      - "9001:8081"
+    environment:
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--Xms128m -Xmx512m}"
+      DATABASE_URL: jdbc:postgresql://postgresdb:5432/auth_db
+      DATABASE_USERNAME: ${POSTGRES_USER:-postgres}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-docker}
+      JWT_SECRET: ${JWT_SECRET:-404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
+      ADMIN_NAME: ${ADMIN_NAME:-Apothecary Admin}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@apothecary.com}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin@12345}
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      EUREKA_INSTANCE_HOSTNAME: auth-service
+      EUREKA_INSTANCE_STATUSPAGEURL: http://localhost:8081/actuator/info
+    volumes:
+      - ./config:/app/config:ro
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+      postgresdb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8081/actuator/info || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    networks:
+      - apothecary-network
+
+  medicine-service:
+    image: rampranai-0104/medicine-service:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime-medicine
+    container_name: medicine-service
+    restart: unless-stopped
+    ports:
+      - "8082:8082"
+      - "9002:8082"
+    environment:
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--Xms128m -Xmx512m}"
+      DATABASE_URL: jdbc:postgresql://postgresdb:5432/medicine_db
+      DATABASE_USERNAME: ${POSTGRES_USER:-postgres}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-docker}
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      EUREKA_INSTANCE_HOSTNAME: medicine-service
+      EUREKA_INSTANCE_STATUSPAGEURL: http://localhost:8082/actuator/info
+    volumes:
+      - ./config:/app/config:ro
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+      postgresdb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8082/actuator/info || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    networks:
+      - apothecary-network
+
+  order-service:
+    image: rampranai-0104/order-service:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime-order
+    container_name: order-service
+    restart: unless-stopped
+    ports:
+      - "8083:8083"
+      - "9003:8083"
+    environment:
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--Xms128m -Xmx512m}"
+      DATABASE_URL: jdbc:postgresql://postgresdb:5432/order_db
+      DATABASE_USERNAME: ${POSTGRES_USER:-postgres}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-docker}
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      EUREKA_INSTANCE_HOSTNAME: order-service
+      EUREKA_INSTANCE_STATUSPAGEURL: http://localhost:8083/actuator/info
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+    volumes:
+      - ./config:/app/config:ro
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+      postgresdb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8083/actuator/info || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    networks:
+      - apothecary-network
+
+  api-gateway:
+    image: rampranai-0104/api-gateway:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime-gateway
+    container_name: api-gateway
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+      - "9000:8080"
+    environment:
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--Xms128m -Xmx512m}"
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      EUREKA_INSTANCE_HOSTNAME: api-gateway
+      EUREKA_INSTANCE_STATUSPAGEURL: http://localhost:8080/actuator/info
+      JWT_SECRET: ${JWT_SECRET:-404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
+    volumes:
+      - ./config:/app/config:ro
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      medicine-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/info || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    networks:
+      - apothecary-network
+
+  frontend:
+    image: rampranai-0104/frontend:latest
+    build:
+      context: ./apothecary-frontend
+      dockerfile: Dockerfile
+    container_name: frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    environment:
+      API_GATEWAY_HOST: ${API_GATEWAY_HOST:-api-gateway}
+      API_GATEWAY_PORT: ${API_GATEWAY_PORT:-8080}
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-/api}
+      DNS_RESOLVER: ${DNS_RESOLVER:-127.0.0.11}
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - apothecary-network
+
+volumes:
+  postgres_data:
+    name: postgres_data
+
+networks:
+  apothecary-network:
+    name: apothecary-network
+    driver: bridge
