@@ -4,6 +4,10 @@ server:
 spring:
   application:
     name: api-gateway
+  config:
+    import:
+      - optional:file:./config/application-common.yml
+      - optional:file:../config/application-common.yml
   cloud:
     gateway:
       httpclient:
@@ -28,37 +32,20 @@ spring:
             - Path=/api/auth/**, /api/users/**
           filters:
             - AuthenticationFilter
-            
+
         - id: medicine-service
           uri: lb://MEDICINE-SERVICE
           predicates:
             - Path=/api/medicines/**
           filters:
             - AuthenticationFilter
-            
+
         - id: order-service
           uri: lb://ORDER-SERVICE
           predicates:
             - Path=/api/orders/**, /api/payments/**, /api/deliveries/**
           filters:
             - AuthenticationFilter
-
-eureka:
-  client:
-    registry-fetch-interval-seconds: 5
-    service-url:
-      defaultZone: http://localhost:8761/eureka/
-  instance:
-    prefer-ip-address: true
-
-management:
-  info:
-    env:
-      enabled: true
-  endpoints:
-    web:
-      exposure:
-        include: health,info
 
 info:
   app:

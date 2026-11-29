@@ -4,35 +4,14 @@ server:
 spring:
   application:
     name: medicine-service
+  config:
+    import:
+      - optional:file:./config/application-common.yml
+      - optional:file:../config/application-common.yml
   datasource:
     url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/medicine_db}
     username: ${DATABASE_USERNAME:postgres}
     password: ${DATABASE_PASSWORD:root}
-    driver-class-name: org.postgresql.Driver
-  jpa:
-    hibernate:
-      ddl-auto: update
-    show-sql: true
-    properties:
-      hibernate:
-        format_sql: true
-        dialect: org.hibernate.dialect.PostgreSQLDialect
-
-eureka:
-  client:
-    service-url:
-      defaultZone: http://localhost:8761/eureka/
-  instance:
-    prefer-ip-address: true
-
-management:
-  info:
-    env:
-      enabled: true
-  endpoints:
-    web:
-      exposure:
-        include: health,info
 
 info:
   app:
