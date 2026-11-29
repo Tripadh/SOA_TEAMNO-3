@@ -6,6 +6,12 @@ server {
     root  /usr/share/nginx/html;
     index index.html;
 
+    # Emit relative redirects (Location: /api/) instead of absolute ones.
+    # nginx builds absolute redirects from the port it listens on — 80 inside
+    # the container — which would drop the published port (3000) and send
+    # the browser somewhere that is not the API.
+    absolute_redirect off;
+
     # Docker's embedded DNS server. The upstream is resolved through this
     # resolver on every request rather than once at start-up, so the gateway
     # container can be recreated with a new IP without breaking this container.
@@ -17,6 +23,13 @@ server {
     location = /config.js {
         add_header Cache-Control "no-store, no-cache, must-revalidate" always;
         add_header Pragma        "no-cache" always;
+    }
+
+    # A bare /api request would be redirected by nginx to
+    # http://<host>/api/, dropping the port. Answer it ourselves so the
+    # redirect stays relative and the request still reaches the gateway.
+    location = /api {
+        return 308 /api/;
     }
 
     # All API traffic is proxied to the API Gateway. The browser therefore
@@ -37,6 +50,19 @@ server {
         proxy_read_timeout    60s;
 
         proxy_buffering off;
+    }
+
+    # The SPA shell must never be cached. After a redeploy the bundle
+    # filenames change, and a cached shell would request assets that no
+    # longer exist in the new image — a blank page until a hard refresh.
+    location = /index.html {
+        add_header Cache-Control "no-cache, no-store, must-revalidate" always;
+    }
+
+    # Vite writes content-hashed filenames into /assets/, so those are safe
+    # to cache forever.
+    location /assets/ {
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
     }
 
     # React Router owns the client-side routes: unknown paths are served

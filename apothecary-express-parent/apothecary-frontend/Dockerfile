@@ -15,6 +15,10 @@ RUN npm ci --no-audit --no-fund
 
 COPY . .
 
+# The resolver's unit tests have no dependencies (node:test), so they run in
+# well under a second and make the image build a gate on the API-URL logic.
+RUN npm test
+
 # Fallback only: at runtime nginx rewrites config.js with PUBLIC_API_URL.
 ARG VITE_API_URL=/api
 ENV VITE_API_URL=$VITE_API_URL

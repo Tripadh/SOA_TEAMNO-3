@@ -338,7 +338,7 @@ cd apothecary-frontend && npm run dev
 
 > ⚠️ Start services in this order — Eureka first, then the core services, then the Gateway — so registration completes before routing begins.
 
-The shared configuration in `config/application-common.yml` is picked up automatically whether you run from the repository root or from inside a module directory.
+The shared configuration in `config/application-common.yml` is picked up automatically whether you run from the `apothecary-express-parent` directory or from inside a module directory.
 
 ### Configuration overrides
 
@@ -353,6 +353,7 @@ Every service reads configuration from `application.yml` with environment-variab
 | `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET` | Order Service | empty (required for live Razorpay sandbox calls) |
 | `PUBLIC_API_URL` | Frontend (nginx) | `/api` — the same-origin path nginx proxies to the gateway |
 | `API_GATEWAY_HOST` / `API_GATEWAY_PORT` | Frontend (nginx) | `api-gateway` / `8080` |
+| `DNS_RESOLVER` | Frontend (nginx) | `127.0.0.11` — Docker's embedded DNS, valid on the Compose network |
 
 Hibernate uses `ddl-auto: update`, so all three databases (`auth_db`, `medicine_db`, `order_db`) are created/updated automatically on startup and data persists across restarts.
 

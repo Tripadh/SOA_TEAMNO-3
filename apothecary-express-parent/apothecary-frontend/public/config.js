@@ -1,8 +1,8 @@
 // Runtime API configuration.
 //
-// In development the Vite dev server serves this file from `public/`, and the
-// API Gateway runs on a different port, so the absolute URL is used here.
-// In the container this file is overwritten at start-up by
-// nginx/05-write-config-js.sh with the same-origin '/api' path, which the
-// nginx container proxies to the API Gateway.
-window.__APOTHECARY_CONFIG__ = { apiUrl: 'http://localhost:8080/api' };
+// The path is same-origin ('/api') in both development and production.
+// In development the Vite dev server proxies it to the API Gateway on port
+// 8080 (see vite.config.js); in the container nginx proxies it to the API
+// Gateway (see nginx/default.conf.template). The container overwrites this
+// file at start-up with the value of PUBLIC_API_URL.
+window.__APOTHECARY_CONFIG__ = { apiUrl: '/api' };

@@ -24,7 +24,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-projectdb}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-projectdb}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -90,7 +90,7 @@ services:
       postgresdb:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8081/actuator/health || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8081/actuator/info || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -125,7 +125,7 @@ services:
       postgresdb:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8082/actuator/health || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8082/actuator/info || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -163,7 +163,7 @@ services:
       postgresdb:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8083/actuator/health || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8083/actuator/info || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -200,7 +200,7 @@ services:
       order-service:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/info || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 12
