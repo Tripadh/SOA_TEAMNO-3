@@ -46,7 +46,7 @@ services:
     ports:
       - "8761:8761"
     environment:
-      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx512m"
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--Xms128m -Xmx512m}"
       EUREKA_INSTANCE_HOSTNAME: eureka-server
       EUREKA_CLIENT_REGISTER_WITH_EUREKA: "false"
       EUREKA_CLIENT_FETCH_REGISTRY: "false"
@@ -71,7 +71,7 @@ services:
       - "8081:8081"
       - "9001:8081"
     environment:
-      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx512m"
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--Xms128m -Xmx512m}"
       DATABASE_URL: jdbc:postgresql://postgresdb:5432/auth_db
       DATABASE_USERNAME: ${POSTGRES_USER:-postgres}
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-docker}
@@ -110,7 +110,7 @@ services:
       - "8082:8082"
       - "9002:8082"
     environment:
-      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx512m"
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--Xms128m -Xmx512m}"
       DATABASE_URL: jdbc:postgresql://postgresdb:5432/medicine_db
       DATABASE_USERNAME: ${POSTGRES_USER:-postgres}
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-docker}
@@ -145,7 +145,7 @@ services:
       - "8083:8083"
       - "9003:8083"
     environment:
-      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx512m"
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--Xms128m -Xmx512m}"
       DATABASE_URL: jdbc:postgresql://postgresdb:5432/order_db
       DATABASE_USERNAME: ${POSTGRES_USER:-postgres}
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-docker}
@@ -183,7 +183,7 @@ services:
       - "8080:8080"
       - "9000:8080"
     environment:
-      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx512m"
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--Xms128m -Xmx512m}"
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
       EUREKA_INSTANCE_HOSTNAME: api-gateway
       EUREKA_INSTANCE_STATUSPAGEURL: http://localhost:8080/actuator/info
