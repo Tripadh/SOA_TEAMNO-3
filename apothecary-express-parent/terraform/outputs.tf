@@ -18,6 +18,11 @@ output "api_gateway_url" {
   value       = "http://${aws_instance.backend.public_ip}:8080"
 }
 
+output "frontend_url" {
+  description = "External URL for the React frontend. nginx serves the SPA and reverse-proxies /api to the API Gateway, so this single URL is enough for a browser."
+  value       = "http://${aws_instance.backend.public_ip}:${var.frontend_port}"
+}
+
 output "security_group_id" {
   description = "ID of the backend security group"
   value       = aws_security_group.backend_sg.id

@@ -28,3 +28,7 @@ terraform.rc
 *.key
 
 
+
+# terraform plan artefacts
+tfplan
+*.tfplan

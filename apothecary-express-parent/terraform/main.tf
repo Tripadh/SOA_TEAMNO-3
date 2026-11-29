@@ -1,5 +1,15 @@
 provider "aws" {
   region = var.aws_region
+
+  # The AWS CLI stores its login session in the shared config file. Without
+  # this the provider only looks for static keys or an IMDS role, and fails
+  # with "No valid credential sources found".
+  #
+  # Do NOT set `profile` here: when a profile is set it takes precedence over
+  # AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY in the environment, so exporting
+  # the CLI's session would be silently ignored.
+  shared_config_files     = ["/home/ram-pranai-teja/.aws/config"]
+  shared_credentials_files = ["/home/ram-pranai-teja/.aws/credentials"]
 }
 
 locals {
@@ -64,6 +74,16 @@ resource "aws_security_group" "backend_sg" {
     to_port     = 8080
     protocol    = "tcp"
     cidr_blocks = [var.gateway_ingress_cidr]
+  }
+
+  # Ingress: React frontend (nginx), which also reverse-proxies /api to the
+  # gateway so a browser only ever needs this one port.
+  ingress {
+    description = "Frontend (nginx) external access"
+    from_port   = var.frontend_port
+    to_port     = var.frontend_port
+    protocol    = "tcp"
+    cidr_blocks = [var.frontend_ingress_cidr]
   }
 
   # Egress: Full outbound internet connectivity

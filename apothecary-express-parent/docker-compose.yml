@@ -216,7 +216,7 @@ services:
     container_name: frontend
     restart: unless-stopped
     ports:
-      - "3000:80"
+      - "${FRONTEND_PORT:-3000}:80"
     environment:
       API_GATEWAY_HOST: ${API_GATEWAY_HOST:-api-gateway}
       API_GATEWAY_PORT: ${API_GATEWAY_PORT:-8080}

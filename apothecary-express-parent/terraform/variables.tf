@@ -40,6 +40,18 @@ variable "gateway_ingress_cidr" {
   default     = "0.0.0.0/0"
 }
 
+variable "frontend_port" {
+  description = "Host port the React frontend is published on. The nginx container serves the SPA and reverse-proxies /api to the API Gateway, so this is the only port a browser needs."
+  type        = number
+  default     = 80
+}
+
+variable "frontend_ingress_cidr" {
+  description = "CIDR block permitted to access the frontend on frontend_port."
+  type        = string
+  default     = "0.0.0.0/0"
+}
+
 variable "existing_key_name" {
   description = "Name of an existing AWS Key Pair in the specified region. Leave empty if using create_key_pair."
   type        = string
