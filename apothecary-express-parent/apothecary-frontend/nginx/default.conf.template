@@ -1,0 +1,47 @@
+server {
+    listen      80;
+    listen      [::]:80;
+    server_name _;
+
+    root  /usr/share/nginx/html;
+    index index.html;
+
+    # Docker's embedded DNS server. The upstream is resolved through this
+    # resolver on every request rather than once at start-up, so the gateway
+    # container can be recreated with a new IP without breaking this container.
+    resolver ${DNS_RESOLVER} ipv6=off valid=10s;
+
+    # Runtime configuration written by 05-write-config-js.sh at start-up.
+    # It must never be cached, otherwise a redeploy would keep serving the
+    # API URL from the previous container.
+    location = /config.js {
+        add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+        add_header Pragma        "no-cache" always;
+    }
+
+    # All API traffic is proxied to the API Gateway. The browser therefore
+    # only ever talks to nginx (same origin), so no CORS preflight happens.
+    location /api/ {
+        set $api_upstream ${API_GATEWAY_HOST}:${API_GATEWAY_PORT};
+        proxy_pass http://$api_upstream$request_uri;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host  $host;
+
+        proxy_connect_timeout 10s;
+        proxy_send_timeout    60s;
+        proxy_read_timeout    60s;
+
+        proxy_buffering off;
+    }
+
+    # React Router owns the client-side routes: unknown paths are served
+    # index.html so the SPA can route them.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
